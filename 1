@@ -1,3 +1,33 @@
+Napisati program koji implementira sledeće funkcionalnosti:
+
+a) Po jedna dioda se pali sa obe strane sve dok ne dođu do centra, 
+nakon čega se počnu gasiti istim principom ali unazad. 
+Pri čemu je ukupno trajanje jedne periode rotacije 1,75s. (1p)
+
+Jedna perioda rotacije:
+xOOOOOOx → xxOOOOxx → xxxOOxxx → xxxxxxxx → xxxOOxxx → xxOOOOxx → xOOOOOOx → ...
+
+O — dioda je isključena, x — dioda je uključena
+
+b) Pritiskom tastera LEVO gasi se dioda iz prve polovine,
+ a pritiskom tastera DESNO gasi se dioda iz druge polovine.
+ Kada se sve diode ugase, pali se 7seg displej (Dig2) i prikazuje se simbol '0'
+ u trajanju od 1s nakon čega se pale diode skroz desno i skroz levo (xOOOOOOx). (1,5p)
+
+npr: xxOOOOxx --LEFT→ xOOOOOxx --LEFT→ OOOOOOxx --RIGHT→ OOOOOOOx
+ --RIGHT→ OOOOOOOO → 7seg: [/][0][/][/] --1s→ xOOOOOOx
+
+c) Pritiskom tastera DOWN gase se sve diode i prikazuje se na 7seg displeju 
+(Dig3) broj prethodno upaljenih dioda.
+ Pritiskom tastera UP vraćamo se u režim rada dioda tj. 
+pale se prethodno upaljene diode na istim pozicijama. (1,5p)
+
+
+
+
+
+
+
 #include <avr/io.h>
 #include <util/delay.h>
 
