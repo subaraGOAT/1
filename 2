@@ -1,0 +1,158 @@
+#include <avr/io.h>        // biblioteka sa imenima registara (DDRD, PORTD, PINC...)
+#include <util/delay.h>    // biblioteka za _delay_ms()
+
+// ===================== TASTERI =====================
+// Maska = broj sa jedinicom na mestu tog tastera u PINC
+// S0=0x01, S1=0x02, S2=0x04, S3=0x08  (PROVERI NA PLOČI koji je koji!)
+#define LEVO   0x01        // levi taster (pretpostavka: S0)
+#define DESNO  0x02        // desni taster (pretpostavka: S1)
+#define UP     0x04        // gornji taster (pretpostavka: S2)
+#define DOWN   0x08        // donji taster (pretpostavka: S3)
+
+// ===================== REŽIMI =====================
+// Obični brojevi sa imenima, da bi se kod lakše čitao
+#define ROTACIJA 0         // režim 0: diode se vrte (deo a)
+#define RUCNO    1         // režim 1: tasteri gase diode (deo b)
+#define BROJ     2         // režim 2: broj na displeju (deo c)
+
+// ===================== NIZOVI =====================
+// 7 slika za rotaciju iz dela a) (upaljena dioda = 0)
+const unsigned char rotacija[7] = {0x7E, 0x3C, 0x18, 0x00, 0x18, 0x3C, 0x7E};
+
+// Cifre 0-9 za displej (broj fioke = cifra: cifre[3] je trojka)
+// Redosled segmenata na PORTD: A F B E D DP C G, segment svetli = 0
+const unsigned char cifre[10] = {
+  0x05, 0xDD, 0x46, 0x54, 0x9C,   // 0 1 2 3 4
+  0x34, 0x24, 0x5D, 0x04, 0x14    // 5 6 7 8 9
+};
+
+// Promenljiva koja pamti trenutnu sliku na diodama (svetli = 0, ugašena = 1)
+// Napisana je IZVAN main-a da bi je videle i funkcije ispod
+unsigned char stanje;
+
+// ===================== FUNKCIJE =====================
+
+// Prikazuje "stanje" na diodama
+void prikazi_diode(void){
+  PORTB = 0x0F;            // 0000 1111: PB4=0 (diode ON), PB3-PB0=1 (svi displeji OFF)
+  PORTD = stanje;          // pošalji sliku na diode
+}
+
+// Prikazuje simbol na displeju na poziciji 1-4
+void prikazi_cifru(unsigned char simbol, unsigned char pozicija){
+  PORTB = ~(1 << (4 - pozicija));  // uključi samo taj displej (Dig1=PB3...Dig4=PB0), PB4=1 pa su diode OFF
+  PORTD = simbol;                  // pošalji segmente na displej
+}
+
+// Proverava da li je taster pritisnut; ako jeste, sačeka da se pusti i vrati 1
+unsigned char pritisnut(unsigned char taster){
+  if (!(PINC & taster)){           // taster pritisnut = 0, a ! od 0 je "tačno"
+    _delay_ms(20);                 // kratko čekanje dok se kontakt tastera ne smiri
+    while (!(PINC & taster));      // stoj ovde dok god držiš taster (jedan pritisak = jedna akcija)
+    _delay_ms(20);                 // još malo čekanja posle puštanja
+    return 1;                      // javi: "da, bio je pritisnut"
+  }
+  return 0;                        // javi: "ne, nije pritisnut"
+}
+
+// Gasi JEDNU upaljenu diodu iz leve polovine (LED7-LED4), onu najbližu centru
+void ugasi_levu(void){
+  int n;                           // broj diode koju proveravamo
+  for (n = 4; n <= 7; n++){        // proveravaj redom: LED4, LED5, LED6, LED7 (od centra ka kraju)
+    if (!(stanje & (1 << n))){     // da li je dioda n upaljena (bit = 0)?
+      stanje |= (1 << n);          // jeste: ugasi je (postavi bit na 1)
+      return;                      // izađi odmah, gasi se samo jedna
+    }
+  }
+}
+
+// Gasi JEDNU upaljenu diodu iz desne polovine (LED3-LED0), onu najbližu centru
+void ugasi_desnu(void){
+  int n;                           // broj diode koju proveravamo
+  for (n = 3; n >= 0; n--){        // proveravaj redom: LED3, LED2, LED1, LED0 (od centra ka kraju)
+    if (!(stanje & (1 << n))){     // da li je dioda n upaljena?
+      stanje |= (1 << n);          // ugasi je
+      return;                      // samo jednu
+    }
+  }
+}
+
+// [C] Broji koliko dioda svetli (koliko ima nula u "stanje")
+unsigned char prebroj(void){                // [C]
+  unsigned char n;                          // [C] broj diode koju proveravamo
+  unsigned char broj = 0;                   // [C] na početku je izbrojano 0
+  for (n = 0; n < 8; n++){                  // [C] prođi kroz svih 8 dioda
+    if (!(stanje & (1 << n))){              // [C] dioda n svetli?
+      broj++;                               // [C] jeste: dodaj 1
+    }
+  }
+  return broj;                              // [C] vrati koliko ih je
+}
+
+// ===================== GLAVNI PROGRAM =====================
+int main(void){
+  unsigned char i = 0;             // koja je slika rotacije trenutno prikazana (0-6)
+  unsigned char t = 0;             // brojač kratkih pauza od 10 ms
+  unsigned char rezim = ROTACIJA;  // program počinje rotacijom (deo a)
+
+  DDRD = 0xff;                     // port D -> IZLAZ (diode i segmenti displeja)
+  DDRB = 0x1f;                     // 0001 1111: PB4-PB0 -> IZLAZ (tranzistori za diode i 4 displeja)
+  DDRC = 0x00;                     // port C -> ULAZ (tasteri)
+
+  stanje = rotacija[0];            // prva slika: xOOOOOOx
+  prikazi_diode();                 // prikaži je
+
+  while(1){                        // beskonačna petlja
+
+    // ---------- b) TASTER LEVO ----------
+    if (rezim != BROJ && pritisnut(LEVO)){  // ako nije prikazan broj I pritisnut je LEVO
+      rezim = RUCNO;                        // zaustavi rotaciju, prelazimo u ručni režim
+      ugasi_levu();                         // ugasi jednu diodu iz leve polovine
+      prikazi_diode();                      // prikaži novo stanje
+    }
+
+    // ---------- b) TASTER DESNO ----------
+    if (rezim != BROJ && pritisnut(DESNO)){ // ako nije prikazan broj I pritisnut je DESNO
+      rezim = RUCNO;                        // zaustavi rotaciju
+      ugasi_desnu();                        // ugasi jednu diodu iz desne polovine
+      prikazi_diode();                      // prikaži novo stanje
+    }
+
+    // ---------- b) DA LI SU SVE UGAŠENE? ----------
+    if (rezim == RUCNO && stanje == 0xFF){  // 0xFF = sve jedinice = nijedna ne svetli
+      prikazi_cifru(cifre[0], 2);           // prikaži '0' na Dig2 (diode se tada same gase)
+      _delay_ms(1000);                      // drži 1 sekundu
+      i = 0;                                // rotacija kreće od prve slike
+      t = 0;                                // brojač pauza na nulu
+      stanje = rotacija[0];                 // xOOOOOOx (skroz levo i skroz desno)
+      prikazi_diode();                      // prikaži diode
+      rezim = ROTACIJA;                     // vrati se na rotaciju
+    }
+
+    // ---------- [C] TASTER DOWN ----------
+    if (rezim != BROJ && pritisnut(DOWN)){  // [C] ako nije već prikazan broj I pritisnut je DOWN
+      prikazi_cifru(cifre[prebroj()], 3);   // [C] prebroj upaljene i prikaži broj na Dig3 (diode se gase)
+      rezim = BROJ;                         // [C] prelazimo u režim prikaza broja
+    }                                       // [C] "stanje" ostaje zapamćeno za kasnije!
+
+    // ---------- [C] TASTER UP ----------
+    if (rezim == BROJ && pritisnut(UP)){    // [C] ako je prikazan broj I pritisnut je UP
+      prikazi_diode();                      // [C] vrati iste diode kao pre (iz "stanje")
+      rezim = RUCNO;                        // [C] diode stoje, tasteri LEVO/DESNO opet rade
+    }
+
+    // ---------- a) ROTACIJA ----------
+    if (rezim == ROTACIJA){        // samo ako smo u režimu rotacije
+      _delay_ms(10);               // kratka pauza od 10 ms (da bi program stalno proveravao tastere)
+      t++;                         // izbroj još jednu pauzu
+      if (t == 25){                // 25 x 10 ms = 250 ms -> vreme je za sledeću sliku
+        t = 0;                     // brojač pauza ispočetka
+        i++;                       // pređi na sledeću sliku
+        if (i == 7) i = 0;         // posle poslednje (6.) slike vrati se na prvu (0.)
+        stanje = rotacija[i];      // uzmi novu sliku iz niza
+        prikazi_diode();           // prikaži je
+      }
+    }
+  }                                // kraj while(1)
+  return 0;                        // kraj programa
+}
